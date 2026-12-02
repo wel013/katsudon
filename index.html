@@ -100,6 +100,7 @@
   .btns .neg  { background: #8b2f3a; }
   .btns .mul  { background: #5a3fa8; }
   .btns .skip { background: #4a5163; font-size: min(9cqh, 5cqw); }
+  .btns .skip.next { background: #22c55e; color: #08140c; }
   .btns .swap { background: #b87a12; font-size: min(9cqh, 5cqw); }
 
   .overlay-pick {
@@ -199,7 +200,7 @@
 
   const I18N = {
     en: {
-      skip: 'Skip', swap: 'Swap', yourTurn: 'YOUR TURN', round: 'Round',
+      skip: 'Skip', next: 'Next', swap: 'Swap', yourTurn: 'YOUR TURN', round: 'Round',
       turnOf: n => n + "'s turn", goal: n => 'First to ' + n + ' wins',
       undo: '↶ Undo', newGame: 'New game',
       confirmNew: 'Start a new game? The current scores will be lost.',
@@ -212,7 +213,7 @@
       pname: n => 'Player ' + (n + 1), langBtn: '日本語'
     },
     ja: {
-      skip: 'スキップ', swap: '交換', yourTurn: 'あなたの番', round: 'ラウンド',
+      skip: 'スキップ', next: '次へ', swap: '交換', yourTurn: 'あなたの番', round: 'ラウンド',
       turnOf: n => n + 'の番', goal: n => '先に ' + n + ' 点に到達した人の勝ち',
       undo: '↶ 元に戻す', newGame: '新しいゲーム',
       confirmNew: '新しいゲームを始めますか？現在のスコアは失われます。',
@@ -238,6 +239,7 @@
     if (raw) { if (raw.cfg) cfg = Object.assign(cfg, raw.cfg); if (raw.S) S = raw.S; }
   } catch (e) {}
   cfg.lang = 'ja';
+  if (S && !S.did) S.did = { op: false, swap: false };
 
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify({ cfg: cfg, S: S })); } catch (e) {}
@@ -252,6 +254,7 @@
       scores: Array(cfg.n).fill(cfg.start),
       last: Array(cfg.n).fill(''),
       turn: 0, round: 1,
+      did: { op: false, swap: false },
       target: cfg.target,
       swap: false, over: false, keep: false,
       history: []
@@ -260,7 +263,7 @@
   }
 
   function pushHistory() {
-    S.history.push(JSON.stringify({ scores: S.scores, last: S.last, turn: S.turn, round: S.round }));
+    S.history.push(JSON.stringify({ scores: S.scores, last: S.last, turn: S.turn, round: S.round, did: S.did }));
     if (S.history.length > 300) S.history.shift();
   }
 
@@ -268,6 +271,16 @@
     S.turn = (S.turn + 1) % S.n;
     if (S.turn === 0) S.round++;
     S.swap = false;
+    S.did = { op: false, swap: false };
+  }
+
+  // A turn can include one score card and one swap, in either order.
+  // It ends automatically once both are used, or when the player taps "Next".
+  function noteLast(i, txt) {
+    return (S.did.op || S.did.swap) ? (S.last[i] + ' / ' + txt) : txt;
+  }
+  function endIfDone() {
+    if (S.did.op && S.did.swap) advance();
   }
 
   function checkWin() {
@@ -278,21 +291,22 @@
   function act(a, i, extra) {
     if (!S || S.over) return;
     if (a === 'op') {
-      if (i !== S.turn) return;
+      if (i !== S.turn || S.did.op) return;
       const op = OPS[extra];
       pushHistory();
       const before = S.scores[i];
       S.scores[i] = op.t === 'mul' ? before * op.v : before + op.v;
-      S.last[i] = op.label;
-      advance();
+      S.last[i] = noteLast(i, op.label);
+      S.did.op = true;
+      endIfDone();
       checkWin();
     } else if (a === 'skip') {
       if (i !== S.turn) return;
       pushHistory();
-      S.last[i] = 'SKIP';
+      if (!S.did.op && !S.did.swap) S.last[i] = 'SKIP';
       advance();
     } else if (a === 'swap') {
-      if (i !== S.turn) return;
+      if (i !== S.turn || S.did.swap) return;
       S.swap = true;
     } else if (a === 'cancel') {
       S.swap = false;
@@ -301,15 +315,18 @@
       pushHistory();
       const t = S.turn;
       const tmp = S.scores[t]; S.scores[t] = S.scores[i]; S.scores[i] = tmp;
-      S.last[t] = '⇄ ' + S.names[i];
+      S.last[t] = noteLast(t, '⇄ ' + S.names[i]);
       S.last[i] = '⇄ ' + S.names[t];
-      advance();
+      S.did.swap = true;
+      S.swap = false;
+      endIfDone();
       checkWin();
     } else if (a === 'undo') {
       const h = S.history.pop();
       if (!h) return;
       const p = JSON.parse(h);
       S.scores = p.scores; S.last = p.last; S.turn = p.turn; S.round = p.round;
+      S.did = p.did || { op: false, swap: false };
       S.swap = false; S.over = false; S.keep = false;
     }
     save(); render();
@@ -319,10 +336,11 @@
     const active = i === S.turn && !S.over;
     const c = COLORS[i];
     let btns = OPS.map((o, k) =>
-      `<button class="${o.cls}" data-a="op" data-i="${i}" data-x="${k}" ${active ? '' : 'disabled'}>${o.label}</button>`
+      `<button class="${o.cls}" data-a="op" data-i="${i}" data-x="${k}" ${active && !S.did.op ? '' : 'disabled'}>${o.label}</button>`
     ).join('');
-    btns += `<button class="skip" data-a="skip" data-i="${i}" ${active ? '' : 'disabled'}>${t('skip')}</button>`;
-    btns += `<button class="swap" data-a="swap" data-i="${i}" ${active ? '' : 'disabled'}>${t('swap')}</button>`;
+    const acted = S.did.op || S.did.swap;
+    btns += `<button class="skip${acted ? ' next' : ''}" data-a="skip" data-i="${i}" ${active ? '' : 'disabled'}>${t(acted ? 'next' : 'skip')}</button>`;
+    btns += `<button class="swap" data-a="swap" data-i="${i}" ${active && !S.did.swap ? '' : 'disabled'}>${t('swap')}</button>`;
 
     let overlay = '';
     if (S.swap && !S.over) {
