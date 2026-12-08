@@ -295,7 +295,7 @@
       const op = OPS[extra];
       pushHistory();
       const before = S.scores[i];
-      S.scores[i] = op.t === 'mul' ? before * op.v : before + op.v;
+      S.scores[i] = Math.max(0, op.t === 'mul' ? before * op.v : before + op.v);
       S.last[i] = noteLast(i, op.label);
       S.did.op = true;
       endIfDone();
