@@ -99,6 +99,7 @@
   .btns .pos  { background: #1f6f43; }
   .btns .neg  { background: #8b2f3a; }
   .btns .mul  { background: #5a3fa8; }
+  .btns button.sel { outline: 4px solid #fff; outline-offset: -4px; }
   .btns .skip { background: #4a5163; font-size: min(9cqh, 5cqw); }
   .btns .skip.next { background: #22c55e; color: #08140c; }
   .btns .swap { background: #b87a12; font-size: min(9cqh, 5cqw); }
@@ -291,12 +292,16 @@
   function act(a, i, extra) {
     if (!S || S.over) return;
     if (a === 'op') {
-      if (i !== S.turn || S.did.op) return;
+      if (i !== S.turn) return;
       const op = OPS[extra];
       pushHistory();
-      const before = S.scores[i];
+      // Tapping a different card in the same turn replaces the earlier one
+      const changing = S.did.op && typeof S.did.before === 'number';
+      const before = changing ? S.did.before : S.scores[i];
       S.scores[i] = Math.max(0, op.t === 'mul' ? before * op.v : before + op.v);
-      S.last[i] = noteLast(i, op.label);
+      S.last[i] = changing ? op.label : noteLast(i, op.label);
+      S.did.before = before;
+      S.did.opIdx = extra;
       S.did.op = true;
       endIfDone();
       checkWin();
@@ -336,7 +341,7 @@
     const active = i === S.turn && !S.over;
     const c = COLORS[i];
     let btns = OPS.map((o, k) =>
-      `<button class="${o.cls}" data-a="op" data-i="${i}" data-x="${k}" ${active && !S.did.op ? '' : 'disabled'}>${o.label}</button>`
+      `<button class="${o.cls}${active && S.did.op && S.did.opIdx === k ? ' sel' : ''}" data-a="op" data-i="${i}" data-x="${k}" ${active ? '' : 'disabled'}>${o.label}</button>`
     ).join('');
     const acted = S.did.op || S.did.swap;
     btns += `<button class="skip${acted ? ' next' : ''}" data-a="skip" data-i="${i}" ${active ? '' : 'disabled'}>${t(acted ? 'next' : 'skip')}</button>`;
